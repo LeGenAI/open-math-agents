@@ -161,13 +161,18 @@ theorem bound_of_collision (ψ : State) (hn : normalized ψ)
   have hs : s ⊆ nonidentity := by
     intro a ha
     obtain ⟨v, hv, rfl⟩ := Finset.mem_map.mp ha
-    simpa [nonidentity, e] using (Finset.mem_erase.mp hv).1
+    apply Finset.mem_erase.mpr
+    refine ⟨?_, mem_univ _⟩
+    intro heq
+    exact (Finset.mem_erase.mp hv).1 (congrArg Prod.snd heq)
   have hc : s.card = 24 := by simp [s, Fintype.card_prod, ZMod.card]
   apply bound_of_subset_mass ψ hn s hs hc
   have hz := univ.sum_erase_add (power ψ 0) (mem_univ (0 : G))
   rw [identity_power ψ hn, shift_mass] at hz
   have hz' : (∑ i ∈ s, r ψ i) + 1 = 25 * collision ψ := by
-    simpa [s, e, r, collision, pow_two] using hz
+    simp only [s, Finset.sum_map]
+    change (∑ v ∈ univ.erase (0 : G), power ψ 0 v) + 1 = 25 * collision ψ
+    simpa only [collision, add_zero, pow_two] using hz
   rcases h with h | h
   · left; linarith
   · right; linarith
