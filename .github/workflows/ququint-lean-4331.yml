@@ -1,0 +1,62 @@
+name: Check two-ququint bounds on Lean 4.33.1
+on:
+  push:
+    branches: [verify/ququint-lean-4331]
+    paths: [QuquintBounds.lean, .github/workflows/ququint-lean-4331.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'LeGenAI/open-math-agents'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect candidate
+        id: candidate
+        run: |
+          if test -f QuquintBounds.lean; then echo 'present=yes' >> "$GITHUB_OUTPUT"; fi
+      - name: Build and audit the exact candidate
+        if: steps.candidate.outputs.present == 'yes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          proof="$GITHUB_WORKSPACE/QuquintBounds.lean"
+          sha256sum "$proof"
+          git init -q "$RUNNER_TEMP/formal"
+          cd "$RUNNER_TEMP/formal"
+          git fetch -q --depth=1 https://github.com/google-deepmind/formal-conjectures 9097e2f90e66d2f6244209cb1c07f7120d17ec53
+          git checkout -q --detach FETCH_HEAD
+          test "$(cat lean-toolchain)" = leanprover/lean4:v4.33.1
+          test "$(jq -r '.packages[] | select(.name == "mathlib").rev' lake-manifest.json)" = 0df444a360eaa60ab8c11dca51a86af692955474
+          if ! command -v elan >/dev/null && ! test -x "$HOME/.elan/bin/elan"; then
+            curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
+            sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
+          fi
+          export PATH="$HOME/.elan/bin:$PATH"
+          lake env lean --version | tee "$RUNNER_TEMP/version"
+          grep -F 'version 4.33.1,' "$RUNNER_TEMP/version"
+          lake exe cache get Mathlib
+          test "$(git -C .lake/packages/mathlib rev-parse HEAD)" = 0df444a360eaa60ab8c11dca51a86af692955474
+          cp "$proof" QuquintBounds.lean
+          lake env lean -o QuquintBounds.olean QuquintBounds.lean
+          names=(parseval shift_mass total_mass identity_power universal_lower_bound conjecture_iff_variance bound_of_subset_mass bound_of_collision bound_of_flat witness_normalized witness_power witness_purity)
+          echo 'import QuquintBounds' > Audit.lean
+          for name in "${names[@]}"; do echo "#print axioms QuquintBounds.$name" >> Audit.lean; done
+          LEAN_PATH="$PWD:$(lake env printenv LEAN_PATH)" lean Audit.lean | tee audit.txt
+          python3 - "${names[@]}" <<'PY'
+          import pathlib, re, sys
+          text = pathlib.Path('audit.txt').read_text()
+          allowed = {'propext','Classical.choice','Quot.sound'}
+          for name in sys.argv[1:]:
+              decl = 'QuquintBounds.' + name
+              pattern = re.escape("'"+decl+"'") + r" depends on axioms:\s*\[([^\]]*)\]"
+              m = re.search(pattern, text)
+              if not m and ("'"+decl+"' does not depend on any axioms") in text:
+                  continue
+              if not m or set(x.strip() for x in m[1].split(',')) - allowed:
+                  sys.exit('Axiom audit failed for ' + decl)
+          PY
+          sha256sum QuquintBounds.lean
