@@ -6,7 +6,7 @@ The construction starts from the binary icosahedral symmetry reported by Giannis
 
 ## Reproduce the checks
 
-Run the following from this directory with Python 3, SymPy and a Lean installation with Mathlib available. The local verification used Lean 4.29.0-rc6.
+Run the following from this directory with Python 3, SymPy and a Lean installation with Mathlib available. The files compile with Lean 4.29.0-rc6 and with Lean v4.33.1, the toolchain of the pinned formal-conjectures commit 9097e2f.
 
 ```sh
 python3 reproduce_length37.py

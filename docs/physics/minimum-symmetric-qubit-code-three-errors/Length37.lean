@@ -22,7 +22,11 @@ open scoped BigOperators
 noncomputable section
 
 inductive Pauli | id | X | Y | Z
-  deriving DecidableEq, Fintype
+  deriving DecidableEq
+
+instance : Fintype Pauli where
+  elems := {Pauli.id, Pauli.X, Pauli.Y, Pauli.Z}
+  complete := fun x => by cases x <;> simp
 
 abbrev Bits (n : ℕ) := Fin n → Bool
 abbrev State (n : ℕ) := Bits n → ℂ
@@ -111,7 +115,9 @@ theorem compressions_iff_blocks {n : ℕ} (c : Fin 2 → State n) (hc : ∀ a, S
     simpa [weight, count_blocks] using hk
   · intro test p hp
     have hs := count_sum p
-    have hle : weight p ≤ n := by omega
+    have hle : count p .X + count p .Y + count p .Z ≤ n := by
+      have h : weight p ≤ n := by omega
+      exact h
     let q := (blocks n (count p .X) (count p .Y) (count p .Z) hle).get
     have hcounts (a : Pauli) : count p a = count q a := by
       dsimp [q]
@@ -215,8 +221,9 @@ noncomputable section
 def hw {n : ℕ} (s : Bits n) := ∑ i, (s i).toNat
 
 theorem hw_le {n : ℕ} (s : Bits n) : hw s ≤ n := by
-  simpa using Finset.sum_le_sum (s := Finset.univ)
-    (g := fun _ : Fin n => 1) (fun i _ => Bool.toNat_le _)
+  calc hw s = ∑ i : Fin n, (s i).toNat := rfl
+    _ ≤ ∑ _i : Fin n, 1 := Finset.sum_le_sum (fun i _ => Bool.toNat_le _)
+    _ = n := by simp
 
 def supportEquiv (n : ℕ) : Bits n ≃ Finset (Fin n) where
   toFun s := Finset.univ.filter (fun i => s i = true)
@@ -292,7 +299,8 @@ theorem compress_from_gram {f : Fin 2 → ℕ → ℂ}
       if a = b then gram 31 (f 0) (f 0) i j else 0) :
     ∀ p : Word 37, weight p ≤ 6 → scalarCompression (fun a => wtState (f a)) p := by
   intro p hp
-  let q := (blocks 6 (count p .X) (count p .Y) (count p .Z) hp).get
+  have hp6 : count p .X + count p .Y + count p .Z ≤ 6 := hp
+  let q := (blocks 6 (count p .X) (count p .Y) (count p .Z) hp6).get
   have hcounts (a : Pauli) : count p a = count (pad 31 q) a := by
     rw [pad_count]; dsimp [q]; rw [count_blocks]
     have ht := count_sum p
