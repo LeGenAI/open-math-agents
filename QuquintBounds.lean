@@ -788,3 +788,126 @@ theorem all_states_iff_integerGap :
     simpa only [z, GaussianInt.toComplex_def₂] using hz
 end QuquintBounds
 #print axioms QuquintBounds.all_states_iff_integerGap
+
+namespace QuquintBounds
+open Finset
+open scoped BigOperators Matrix
+noncomputable section
+
+private lemma product_from_moments {ι : Type*} (s : Finset ι) (z : ι → ℝ)
+    (hz : ∀ i ∈ s, 0 ≤ z i) (hm : ∑ i ∈ s, z i = 12) (hv : ∑ i ∈ s, z i^2 < 12) :
+    (2:ℝ)^12 < ∏ i ∈ s, (1+z i) := by
+  let f := fun t : ℝ => (∑ i ∈ s, Real.log (1+t*z i)) - 12 * Real.log (1+t)
+  let d := fun t : ℝ => (∑ i ∈ s, z i/(1+t*z i)) - 12*(1/(1+t))
+  have deriv_at (t : ℝ) (ht : 0 ≤ t) : HasDerivAt f (d t) t := by
+    have hf (i : ι) (hi : i ∈ s) : HasDerivAt (fun u => Real.log (1+u*z i))
+        (z i/(1+t*z i)) t := by
+      have h₀ : 0 < 1+t*z i := by nlinarith [mul_nonneg ht (hz i hi)]
+      simpa using (((hasDerivAt_id t).mul_const (z i)).const_add 1).log h₀.ne'
+    have h₁ : HasDerivAt (fun u : ℝ => Real.log (1+u)) (1/(1+t)) t := by
+      simpa using ((hasDerivAt_id t).const_add 1).log (by linarith : 1+t ≠ 0)
+    exact (HasDerivAt.fun_sum hf).sub (h₁.const_mul 12)
+  have inc : StrictMonoOn f (Set.Icc 0 1) := by
+    apply strictMonoOn_of_deriv_pos (convex_Icc _ _)
+    · exact fun t ht => (deriv_at t ht.1).continuousAt.continuousWithinAt
+    intro t ht
+    rw [interior_Icc] at ht
+    rw [(deriv_at t ht.1.le).deriv]
+    have point (v : ℝ) (hv₀ : 0 ≤ v) :
+        (2*t+1)*v - t*v^2 ≤ (1+t)^2*(v/(1+t*v)) := by
+      have hp : 0 < 1+t*v := by nlinarith [mul_nonneg ht.1.le hv₀]
+      rw [← mul_div_assoc, le_div_iff₀ hp]
+      nlinarith [mul_nonneg (mul_nonneg (sq_nonneg t) hv₀) (sq_nonneg (v-1))]
+    have bound := sum_le_sum (s := s) (fun i hi => point (z i) (hz i hi))
+    simp only [sum_sub_distrib, ← mul_sum, hm] at bound
+    have hp : 0 < 1+t := by linarith [ht.1]
+    have hh : 12 * (1+t) < (1+t)^2 * ∑ i ∈ s, z i/(1+t*z i) := by
+      nlinarith [mul_lt_mul_of_pos_left hv ht.1]
+    have fact : 12/(1+t) < ∑ i ∈ s, z i/(1+t*z i) := by
+      rw [div_lt_iff₀ hp]
+      apply lt_of_mul_lt_mul_right (a := 1+t)
+      · nlinarith only [hh]
+      · exact hp.le
+    dsimp [d]
+    apply sub_pos.mpr
+    simpa only [div_eq_mul_inv, one_mul] using fact
+  have hlog := inc (show (0:ℝ) ∈ Set.Icc 0 1 by constructor <;> norm_num)
+    (show (1:ℝ) ∈ Set.Icc 0 1 by constructor <;> norm_num) zero_lt_one
+  have logsum := Real.log_prod (s := s) (f := fun i => 1+z i)
+    (fun i hi => by linarith [hz i hi])
+  have lh : Real.log ((2:ℝ)^12) < Real.log (∏ i ∈ s, (1+z i)) := by
+    rw [Real.log_pow, logsum]
+    norm_num [f] at hlog ⊢
+    exact hlog
+  exact (Real.log_lt_log_iff (by positivity) (prod_pos fun i hi => by linarith [hz i hi])).mp lh
+
+private lemma small_purity_forces_product {ι : Type*} [DecidableEq ι] (s : Finset ι)
+    (x : ι → ℝ) (hc : s.card = 13) (hm : ∑ i ∈ s, x i = 1)
+    (hp : ∑ i ∈ s, x i^2 < 49/625) : (2:ℝ)^12 < ∏ i ∈ s, (25*x i) := by
+  let z := fun i => 25*x i-1
+  have h₁ : ∑ i ∈ s, z i = 12 := by norm_num [z, sum_sub_distrib, ← mul_sum, hm, hc]
+  have h₂ : ∑ i ∈ s, (z i)^2 < 12 := by
+    have e (i : ι) : (z i)^2 = 625*(x i)^2-50*x i+1 := by dsimp [z]; ring
+    simp only [e, sum_add_distrib, sum_sub_distrib, ← mul_sum, hm, hc, sum_const, nsmul_eq_mul] 
+    norm_num at *
+    linarith
+  have nonneg (i : ι) (hi : i ∈ s) : 0 ≤ z i := by
+    have m := s.sum_erase_add z hi
+    have v := s.sum_erase_add (fun j => (z j)^2) hi
+    rw [h₁] at m
+    have cs := (s.erase i).sum_mul_sq_le_sq_mul_sq (fun _ => (1:ℝ)) z
+    simp only [one_pow, sum_const, nsmul_eq_mul, mul_one, one_mul, card_erase_of_mem hi, hc] at cs
+    norm_num at cs
+    by_contra! h
+    have large : 12 < ∑ j ∈ s.erase i, z j := by linarith
+    nlinarith [sq_nonneg (z i), sq_nonneg ((∑ j ∈ s.erase i, z j)-12)]
+  simpa [z] using product_from_moments s z nonneg h₁ h₂
+
+/-- The product of 25 times each nonzero eigenvalue of the physical Gram matrix. -/
+def scaledGramProduct (ψ : State) : ℝ := by
+  classical
+  let e := (Matrix.isHermitian_mul_conjTranspose_self (K ψ)).eigenvalues
+  exact ∏ i ∈ univ.filter (fun i => e i ≠ 0), (25*e i)
+
+open scoped ComplexOrder in
+theorem bound_of_gramProduct (ψ : State) (hn : normalized ψ)
+    (hd : scaledGramProduct ψ ≤ 2^12) : 49/625 ≤ purity ψ := by
+  classical
+  by_contra! h
+  have hr : (K ψ).rank = 13 := by
+    have upper := pairMatrix_rank_le ψ
+    change (K ψ).rank ≤ 13 at upper
+    by_contra hne
+    have hr' : (K ψ).rank ≤ 12 := by omega
+    linarith [bound_of_pairMatrix_rank ψ hn hr']
+  let hA := Matrix.isHermitian_mul_conjTranspose_self (K ψ)
+  let e := hA.eigenvalues
+  let S := univ.filter (fun i => e i ≠ 0)
+  have card : S.card = 13 := by
+    rw [← hr, ← Matrix.rank_self_mul_conjTranspose (K ψ), hA.rank_eq_card_non_zero_eigs]
+    simp [S, e, Fintype.card_subtype]
+  have mass : ∑ i, e i = 1 := by
+    have hh := hA.trace_eq_sum_eigenvalues
+    rw [trace_R ψ hn] at hh
+    simpa [e, Complex.re_sum] using congrArg Complex.re hh.symm
+  have moment : ∑ i, (e i)^2 = purity ψ := by
+    have hh := spectrum_sq (R ψ) hA
+    rw [trace_R_sq] at hh
+    exact_mod_cast hh.symm
+  have r1 : ∑ i ∈ S, e i = 1 := by
+    rw [← mass]
+    dsimp only [S]
+    rw [sum_filter]
+    apply sum_congr rfl; intro i _
+    by_cases hi : e i = 0 <;> simp [hi]
+  have r2 : ∑ i ∈ S, (e i)^2 = purity ψ := by
+    rw [← moment]
+    dsimp only [S]
+    rw [sum_filter]
+    apply sum_congr rfl; intro i _
+    by_cases hi : e i = 0 <;> simp [hi]
+  exact (not_lt_of_ge hd) (small_purity_forces_product S e card r1 (r2.trans_lt h))
+
+end
+end QuquintBounds
+#print axioms QuquintBounds.bound_of_gramProduct
