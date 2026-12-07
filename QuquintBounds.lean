@@ -279,3 +279,352 @@ theorem witness_purity : purity witness = 49/625 := by
 
 end
 end QuquintBounds
+
+namespace QuquintBounds
+open Finset
+open scoped BigOperators ComplexConjugate
+noncomputable section
+
+private abbrev nz : Finset G := univ.erase 0
+
+private def axes (f : G → G → ℝ) := (∑ u ∈ nz, f u 0) + ∑ v ∈ nz, f 0 v
+private def bulk (f : G → G → ℝ) := ∑ u ∈ nz, ∑ v ∈ nz, f u v
+
+private lemma partition (f : G → G → ℝ) :
+    (∑ u, ∑ v, f u v) = f 0 0 + axes f + bulk f := by
+  have split (g : G → ℝ) : (∑ u, g u) = (∑ u ∈ nz, g u) + g 0 :=
+    (univ.sum_erase_add g (mem_univ 0)).symm
+  rw [split (fun u => ∑ v, f u v)]
+  simp only [split (f _), sum_add_distrib, axes, bulk]
+  ring
+
+private lemma tangent (f : G → G → ℝ) (a b : ℝ) :
+    2*a*axes f - 48*a^2 + 2*b*bulk f - 576*b^2 ≤
+      axes (fun u v => (f u v)^2) + bulk (fun u v => (f u v)^2) := by
+  have h : 0 ≤ axes (fun u v => (f u v-a)^2) + bulk (fun u v => (f u v-b)^2) := by
+    unfold axes bulk
+    positivity
+  have hc : nz.card = 24 := by simp [nz, Fintype.card_prod, ZMod.card]
+  simp only [axes, bulk, sub_sq, sum_add_distrib, sum_sub_distrib, ← sum_mul, ← mul_sum,
+    sum_const, hc, nsmul_eq_mul, Nat.cast_ofNat] at *
+  nlinarith
+
+private def amp (ψ : State) (u : G) : ℂ := ∑ x, conj (ψ (x+u)) * ψ x
+
+private lemma trans_mass (ψ : State) (hn : normalized ψ) :
+    ‖∑ x, ψ x‖^2 / 2 - 2 ≤ ∑ u ∈ nz, power ψ u 0 := by
+  have hp (u : G) : power ψ u 0 = Complex.normSq (amp ψ u) := by
+    simp [amp, power, fourier, dot]
+  have hzero : amp ψ 0 = 1 := by
+    unfold amp
+    simpa [mul_comm, Complex.mul_conj] using
+      (show (∑ x, ((Complex.normSq (ψ x) : ℝ) : ℂ)) = 1 by exact_mod_cast hn)
+  have ht : (∑ u, amp ψ u) = conj (∑ x, ψ x) * (∑ x, ψ x) := by
+    unfold amp
+    rw [sum_comm]
+    simp only [← sum_mul]
+    have shift (x : G) : (∑ u, conj (ψ (x+u))) = conj (∑ u, ψ u) := by
+      rw [map_sum]
+      exact Equiv.sum_comp (Equiv.addLeft x) (fun u => conj (ψ u))
+    simp only [shift, ← mul_sum]
+  have hr := congrArg Complex.re (univ.sum_erase_add (amp ψ) (mem_univ (0 : G)))
+  rw [ht, hzero, mul_comm, Complex.mul_conj] at hr
+  simp only [Complex.add_re, Complex.one_re, Complex.ofReal_re, Complex.re_sum] at hr
+  have lower (z : ℂ) : z.re / 2 - 1/16 ≤ Complex.normSq z := by
+    rw [Complex.normSq_apply]
+    nlinarith [sq_nonneg (z.re-1/4), sq_nonneg z.im]
+  have h := sum_le_sum (s := nz) (fun u _ => lower (amp ψ u))
+  have hc : nz.card = 24 := by simp [nz, Fintype.card_prod, ZMod.card]
+  simp only [sum_sub_distrib, ← sum_div, sum_const, hc, nsmul_eq_mul, Nat.cast_ofNat] at h
+  simp only [hp]
+  rw [← Complex.sq_norm] at hr
+  change (∑ i ∈ nz, (amp ψ i).re) + 1 = _ at hr
+  linarith
+
+private lemma axes_lower (ψ : State) (hn : normalized ψ) :
+    25 * collision ψ + ‖∑ x, ψ x‖^2 / 2 - 3 ≤ axes (power ψ) := by
+  have hz := univ.sum_erase_add (power ψ 0) (mem_univ (0 : G))
+  rw [identity_power ψ hn, shift_mass] at hz
+  have hz' : (∑ v ∈ nz, power ψ 0 v) + 1 = 25 * collision ψ := by
+    simpa only [collision, add_zero, pow_two] using hz
+  unfold axes
+  linarith [trans_mass ψ hn]
+
+private lemma amplitude_moment (ψ : State) (hn : normalized ψ) (t : ℝ) (ht : 0 ≤ t) :
+    3*t^2 - 2*t^3*(∑ x, ‖ψ x‖) ≤ collision ψ := by
+  have point (a : ℝ) (ha : 0 ≤ a) : 3*t^2*a^2 - 2*t^3*a ≤ a^4 := by
+    nlinarith [mul_nonneg (mul_nonneg ha (by linarith : 0 ≤ a+2*t)) (sq_nonneg (a-t))]
+  have h := sum_le_sum (s := (univ : Finset G)) (fun x _ => point ‖ψ x‖ (norm_nonneg _))
+  have norm : (∑ x, ‖ψ x‖^2) = 1 := by simpa only [Complex.sq_norm] using hn
+  simp only [sum_sub_distrib, ← mul_sum, norm, mul_one] at h
+  simpa only [collision, ← Complex.sq_norm, ← pow_mul] using h
+
+private theorem purity_tangent (ψ : State) (hn : normalized ψ) (a b : ℝ) :
+    (1 + 2*a*axes (power ψ) - 48*a^2 + 2*b*(24-axes (power ψ)) - 576*b^2)/25
+      ≤ purity ψ := by
+  have mass := partition (power ψ)
+  rw [total_mass ψ hn, identity_power ψ hn] at mass
+  have energy := partition (fun u v => (power ψ u v)^2)
+  rw [identity_power ψ hn] at energy
+  unfold purity
+  have h := tangent (power ψ) a b
+  rw [show bulk (power ψ) = 24-axes (power ψ) by linarith] at h
+  linarith
+
+theorem common_phase_bound (ψ : State) (hn : normalized ψ)
+    (h : ‖∑ x, ψ x‖ = ∑ x, ‖ψ x‖) : 73/900 < purity ψ := by
+  have hm := amplitude_moment ψ hn (3/8) (by norm_num)
+  have ha := axes_lower ψ hn
+  rw [h] at ha
+  have h4 : 4 < axes (power ψ) := by
+    nlinarith [sq_nonneg ((∑ x, ‖ψ x‖) - 50*(3/8:ℝ)^3)]
+  linarith [purity_tangent ψ hn (4/48) (20/576)]
+
+theorem phase_coherence_bound (ψ : State) (hn : normalized ψ)
+    (h : 7*(∑ x, ‖ψ x‖) ≤ 8*‖∑ x, ψ x‖) : 49/625 < purity ψ := by
+  have hm := amplitude_moment ψ hn (7/20) (by norm_num)
+  have ha := axes_lower ψ hn
+  have nonneg : 0 ≤ ∑ x, ‖ψ x‖ := sum_nonneg (fun _ _ => norm_nonneg _)
+  have hh := mul_self_le_mul_self (by positivity : 0 ≤ 7*(∑ x, ‖ψ x‖)) h
+  have h19 : 19/6 < axes (power ψ) := by
+    nlinarith [sq_nonneg ((7/8:ℝ)*(∑ x, ‖ψ x‖) - (8/7:ℝ)*50*(7/20:ℝ)^3)]
+  linarith [purity_tangent ψ hn (19/288) ((24-19/6)/576)]
+
+end
+end QuquintBounds
+namespace QuquintBounds
+open Finset
+open scoped BigOperators ComplexConjugate
+noncomputable section
+
+set_option maxRecDepth 6000 in
+set_option maxHeartbeats 4000000 in
+private def centerMap : (G × G) ≃ (G × G) where
+  toFun p := (p.1+p.2, p.1-p.2)
+  invFun p := (3 • (p.1+p.2), 3 • (p.1-p.2))
+  left_inv := by decide
+  right_inv := by decide
+
+private def dbl : G ≃ G where
+  toFun v := v+v
+  invFun v := 3 • v
+  left_inv := by decide
+  right_inv := by decide
+
+def pairMatrix (ψ : State) (x t : G) := ψ (x+t) * ψ (x-t)
+def pairGram (ψ : State) (x y : G) := ∑ t, conj (pairMatrix ψ y t) * pairMatrix ψ x t
+
+private theorem sum_centers (f : G → G → ℂ) :
+    (∑ a, ∑ b, f a b) = ∑ x, ∑ t, f (x+t) (x-t) := by
+  have h := Equiv.sum_comp centerMap (fun p : G × G => f p.1 p.2)
+  simpa only [Fintype.sum_prod_type, centerMap, Equiv.coe_fn_mk] using h.symm
+
+private theorem square_overlap (ψ : State) (u v : G) :
+    (fourier (fun x => conj (ψ (x+u)) * ψ x) v)^2 =
+      fourier (fun x => pairGram ψ x (x+u)) (v+v) := by
+  let f (a : G) := conj (ψ (a+u)) * ψ a * ZMod.stdAddChar (dot a v)
+  change (∑ a, f a)^2 = _
+  rw [sq, sum_mul]
+  simp only [mul_sum]
+  rw [sum_centers (fun a b => f a * f b)]
+  unfold fourier
+  apply sum_congr rfl; intro x _
+  simp only [pairGram, sum_mul]
+  apply sum_congr rfl; intro t _
+  have hd : dot (x+t) v + dot (x-t) v = dot x (v+v) := by
+    simp [dot]; ring
+  have h₁ : x+t+u=x+u+t := by abel
+  have h₂ : x-t+u=x+u-t := by abel
+  simp only [f, pairMatrix, map_mul, h₁, h₂, ← hd, AddChar.map_add_eq_mul]
+  ring
+
+theorem purity_eq_pairGram (ψ : State) :
+    purity ψ = ∑ x, ∑ y, Complex.normSq (pairGram ψ x y) := by
+  have row (u : G) : (∑ v, (power ψ u v)^2) =
+      25 * ∑ x, Complex.normSq (pairGram ψ x (x+u)) := by
+    simp only [power, ← map_pow, square_overlap]
+    have h := Equiv.sum_comp dbl
+      (fun v => Complex.normSq (fourier (fun x => pairGram ψ x (x+u)) v))
+    exact h.trans (parseval _)
+  simp only [purity, row, ← mul_sum]
+  rw [sum_comm]
+  have shift (x : G) : (∑ u, Complex.normSq (pairGram ψ x (x+u))) =
+      ∑ y, Complex.normSq (pairGram ψ x y) :=
+    Equiv.sum_comp (Equiv.addLeft x) (fun y => Complex.normSq (pairGram ψ x y))
+  simp only [shift]
+  ring
+
+theorem pairMatrix_even_columns (ψ : State) (x t : G) :
+    pairMatrix ψ x (-t) = pairMatrix ψ x t := by
+  simp [pairMatrix, sub_eq_add_neg, mul_comm]
+
+theorem pairMatrix_skew_of_odd (ψ : State) (h : ∀ x, ψ (-x) = -ψ x) (x t : G) :
+    pairMatrix ψ t x = -pairMatrix ψ x t := by
+  simp only [pairMatrix, add_comm t x, show t-x = -(x-t) by abel, h, mul_neg]
+
+open Matrix
+open scoped Matrix
+
+private abbrev K (ψ : State) : Matrix G G ℂ := pairMatrix ψ
+private abbrev R (ψ : State) : Matrix G G ℂ := K ψ * (K ψ)ᴴ
+
+private lemma R_entry (ψ : State) (x y : G) : R ψ x y = pairGram ψ x y := by
+  simp only [R, K, Matrix.mul_apply, conjTranspose_apply, pairGram, starRingEnd_apply, mul_comm]
+
+private lemma trace_R (ψ : State) (hn : normalized ψ) : (R ψ).trace = 1 := by
+  have hs : (∑ x, (Complex.normSq (ψ x) : ℂ)) = 1 := by exact_mod_cast hn
+  have h := sum_centers (fun a b => (Complex.normSq (ψ a) : ℂ) * (Complex.normSq (ψ b) : ℂ))
+  simp only [← mul_sum, hs, mul_one] at h
+  rw [h]
+  simp only [Matrix.trace, Matrix.diag, R_entry, pairGram, pairMatrix, ← Complex.mul_conj, map_mul]
+  apply sum_congr rfl; intro x _
+  apply sum_congr rfl; intro t _
+  ring
+
+private lemma trace_R_sq (ψ : State) : ((R ψ)^2).trace = (purity ψ : ℂ) := by
+  rw [purity_eq_pairGram, sq]
+  push_cast
+  simp only [Matrix.trace, Matrix.diag, Matrix.mul_apply, ← Complex.mul_conj]
+  apply sum_congr rfl; intro x _
+  apply sum_congr rfl; intro y _
+  change R ψ x y * R ψ y x = _
+  rw [R_entry, R_entry]
+  simp [pairGram, mul_comm]
+
+private lemma spectrum_sq (A : Matrix G G ℂ) (hA : A.IsHermitian) :
+    (A^2).trace = ∑ i, (hA.eigenvalues i : ℂ)^2 := by
+  calc
+    _ = (Unitary.conjStarAlgAut ℂ _ hA.eigenvectorUnitary
+        ((diagonal (RCLike.ofReal ∘ hA.eigenvalues))^2)).trace := by
+          rw [map_pow, ← hA.spectral_theorem]
+    _ = _ := by
+      rw [Unitary.conjStarAlgAut_apply, Matrix.trace_mul_cycle]
+      simp [sq, diagonal_mul_diagonal, Matrix.trace_diagonal]
+
+open scoped ComplexOrder in
+private theorem rank_times_purity (ψ : State) (hn : normalized ψ) :
+    1 ≤ ((K ψ).rank : ℝ) * purity ψ := by
+  classical
+  let hA := Matrix.isHermitian_mul_conjTranspose_self (K ψ)
+  let e := hA.eigenvalues
+  have hs₁ : ∑ i, e i = 1 := by
+    have hh := hA.trace_eq_sum_eigenvalues
+    rw [trace_R ψ hn] at hh
+    simpa [e, Complex.re_sum] using congrArg Complex.re hh.symm
+  have hs₂ : ∑ i, (e i)^2 = purity ψ := by
+    have hh := spectrum_sq (R ψ) hA
+    rw [trace_R_sq] at hh
+    exact_mod_cast hh.symm
+  let S := univ.filter (fun i => e i ≠ 0)
+  have hcard : S.card = (K ψ).rank := by
+    rw [← Matrix.rank_self_mul_conjTranspose (K ψ), hA.rank_eq_card_non_zero_eigs]
+    simp [S, e, Fintype.card_subtype]
+  have h1 : ∑ i ∈ S, e i = 1 := by
+    convert hs₁ using 1
+    dsimp only [S]
+    rw [sum_filter]
+    apply sum_congr rfl; intro i _
+    by_cases hi : e i = 0 <;> simp [hi]
+  have h2 : ∑ i ∈ S, (e i)^2 = purity ψ := by
+    convert hs₂ using 1
+    dsimp only [S]
+    rw [sum_filter]
+    apply sum_congr rfl; intro i _
+    by_cases hi : e i = 0 <;> simp [hi]
+  have h := S.sum_mul_sq_le_sq_mul_sq (fun _ => (1:ℝ)) e
+  simpa only [one_mul, one_pow, sum_const, nsmul_eq_mul, mul_one, hcard, h1, h2] using h
+
+theorem bound_of_pairMatrix_rank (ψ : State) (hn : normalized ψ)
+    (hr : Matrix.rank (pairMatrix ψ : Matrix G G ℂ) ≤ 12) : 1/12 ≤ purity ψ := by
+  have h := rank_times_purity ψ hn
+  have hp : 0 ≤ purity ψ := by linarith [universal_lower_bound ψ hn]
+  have hc : ((K ψ).rank : ℝ) ≤ 12 := by exact_mod_cast hr
+  nlinarith [mul_le_mul_of_nonneg_right hc hp]
+
+private def key (x : G) := x.1.val*5+x.2.val
+private abbrev Rep := {x : G // key x ≤ key (-x)}
+private def repr (x : G) : Rep :=
+  if h : key x ≤ key (-x) then ⟨x,h⟩ else ⟨-x, by simpa using (le_of_not_ge h)⟩
+
+theorem pairMatrix_rank_le (ψ : State) : Matrix.rank (pairMatrix ψ : Matrix G G ℂ) ≤ 13 := by
+  have card : Fintype.card Rep = 13 := by decide
+  classical
+  let B : Matrix G Rep ℂ := fun x j => K ψ x j.val
+  let D : Matrix Rep G ℂ := fun j t => if repr t = j then 1 else 0
+  have factor : K ψ = B * D := by
+    ext x t
+    simp only [Matrix.mul_apply, B, D, mul_ite, mul_one, mul_zero, sum_ite_eq, mem_univ, if_true]
+    unfold repr
+    split_ifs <;> simp [K, pairMatrix_even_columns]
+  change (K ψ).rank ≤ 13
+  rw [factor]
+  exact (Matrix.rank_mul_le_left _ _).trans (B.rank_le_card_width.trans_eq card)
+
+private lemma odd_rank (ψ : State) (h : ∀ x, ψ (-x) = -ψ x) : (K ψ).rank ≤ 12 := by
+  have card : Fintype.card Rep = 13 := by decide
+  classical
+  let C : Matrix Rep Rep ℂ := fun i j => K ψ i.val j.val
+  let D : Matrix G Rep ℂ := fun x i => if repr x = i then 1 else 0
+  have col (x t : G) : K ψ x (repr t).val = K ψ x t := by
+    unfold repr
+    split_ifs <;> simp [K, pairMatrix_even_columns]
+  have row (x t : G) : K ψ (repr x).val t = K ψ x t := by
+    change pairMatrix ψ _ _ = pairMatrix ψ _ _
+    rw [pairMatrix_skew_of_odd ψ h t _, pairMatrix_skew_of_odd ψ h t x]
+    exact congrArg Neg.neg (col t x)
+  have factor : K ψ = D * C * Dᵀ := by
+    ext x t
+    simp only [Matrix.mul_apply, Matrix.transpose_apply, D, ite_mul, mul_ite, one_mul,
+      zero_mul, mul_one, mul_zero, Finset.sum_ite_eq, Finset.mem_univ,
+      if_true, C]
+    exact ((row x _).trans (col x t)).symm
+  have skew : Cᵀ = -C := by
+    ext x t
+    exact pairMatrix_skew_of_odd ψ h x.val t.val
+  have hd := Matrix.det_transpose C
+  rw [skew, Matrix.det_neg, card] at hd
+  norm_num at hd
+  have hz : C.det = 0 := by linear_combination -hd / 2
+  have hne : LinearMap.range C.mulVecLin ≠ ⊤ := by
+    intro hh
+    have hu := (Matrix.mulVec_surjective_iff_isUnit (A := C)).mp (LinearMap.range_eq_top.mp hh)
+    exact (isUnit_iff_ne_zero.mp ((Matrix.isUnit_iff_isUnit_det _).mp hu)) hz
+  have small := Submodule.finrank_lt hne
+  rw [Module.finrank_pi, card] at small
+  rw [factor]
+  exact (Matrix.rank_mul_le_left _ _).trans ((Matrix.rank_mul_le_right _ _).trans
+    (show C.rank ≤ 12 from Nat.le_of_lt_succ small))
+
+theorem odd_purity_bound (ψ : State) (hn : normalized ψ) (h : ∀ x, ψ (-x) = -ψ x) :
+    1/12 ≤ purity ψ := bound_of_pairMatrix_rank ψ hn (odd_rank ψ h)
+
+end
+end QuquintBounds
+
+namespace QuquintBounds
+open scoped BigOperators
+
+/-- The part of the all-state conjecture left by the rank and amplitude bounds. -/
+theorem all_states_iff_remaining :
+    (∀ ψ : State, normalized ψ → 49/625 ≤ purity ψ) ↔
+    (∀ ψ : State, normalized ψ → Matrix.rank (pairMatrix ψ : Matrix G G ℂ) = 13 →
+      8*‖∑ x, ψ x‖ < 7*(∑ x, ‖ψ x‖) → 49/625 ≤ purity ψ) := by
+  constructor
+  · intro h ψ hn _ _
+    exact h ψ hn
+  · intro h ψ hn
+    by_cases hc : 7*(∑ x, ‖ψ x‖) ≤ 8*‖∑ x, ψ x‖
+    · exact (phase_coherence_bound ψ hn hc).le
+    by_cases hr : Matrix.rank (pairMatrix ψ : Matrix G G ℂ) ≤ 12
+    · linarith [bound_of_pairMatrix_rank ψ hn hr]
+    exact h ψ hn (by have := pairMatrix_rank_le ψ; omega) (lt_of_not_ge hc)
+
+end QuquintBounds
+
+#print axioms QuquintBounds.purity_eq_pairGram
+#print axioms QuquintBounds.pairMatrix_rank_le
+#print axioms QuquintBounds.bound_of_pairMatrix_rank
+#print axioms QuquintBounds.odd_purity_bound
+#print axioms QuquintBounds.common_phase_bound
+#print axioms QuquintBounds.phase_coherence_bound
+#print axioms QuquintBounds.all_states_iff_remaining
