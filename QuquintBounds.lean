@@ -355,7 +355,9 @@ private lemma amplitude_moment (ψ : State) (hn : normalized ψ) (t : ℝ) (ht :
   have point (a : ℝ) (ha : 0 ≤ a) : 3*t^2*a^2 - 2*t^3*a ≤ a^4 := by
     nlinarith [mul_nonneg (mul_nonneg ha (by linarith : 0 ≤ a+2*t)) (sq_nonneg (a-t))]
   have h := sum_le_sum (s := (univ : Finset G)) (fun x _ => point ‖ψ x‖ (norm_nonneg _))
-  have norm : (∑ x, ‖ψ x‖^2) = 1 := by simpa only [Complex.sq_norm] using hn
+  have norm : (∑ x, ‖ψ x‖^2) = 1 := by
+    simp only [Complex.sq_norm]
+    exact hn
   simp only [sum_sub_distrib, ← mul_sum, norm, mul_one] at h
   simpa only [collision, ← Complex.sq_norm, ← pow_mul] using h
 
@@ -469,7 +471,8 @@ private abbrev K (ψ : State) : Matrix G G ℂ := pairMatrix ψ
 private abbrev R (ψ : State) : Matrix G G ℂ := K ψ * (K ψ)ᴴ
 
 private lemma R_entry (ψ : State) (x y : G) : R ψ x y = pairGram ψ x y := by
-  simp only [R, K, Matrix.mul_apply, conjTranspose_apply, pairGram, starRingEnd_apply, mul_comm]
+  change (∑ t, pairMatrix ψ x t * conj (pairMatrix ψ y t)) = _
+  simp only [pairGram, mul_comm]
 
 private lemma trace_R (ψ : State) (hn : normalized ψ) : (R ψ).trace = 1 := by
   have hs : (∑ x, (Complex.normSq (ψ x) : ℂ)) = 1 := by exact_mod_cast hn
@@ -553,7 +556,8 @@ theorem pairMatrix_rank_le (ψ : State) : Matrix.rank (pairMatrix ψ : Matrix G 
   let D : Matrix Rep G ℂ := fun j t => if repr t = j then 1 else 0
   have factor : K ψ = B * D := by
     ext x t
-    simp only [Matrix.mul_apply, B, D, mul_ite, mul_one, mul_zero, sum_ite_eq, mem_univ, if_true]
+    change K ψ x t = ∑ j : Rep, K ψ x j.val * (if repr t = j then 1 else 0)
+    simp only [mul_ite, mul_one, mul_zero, sum_ite_eq, mem_univ, if_true]
     unfold repr
     split_ifs <;> simp [K, pairMatrix_even_columns]
   change (K ψ).rank ≤ 13
@@ -574,9 +578,9 @@ private lemma odd_rank (ψ : State) (h : ∀ x, ψ (-x) = -ψ x) : (K ψ).rank �
     exact congrArg Neg.neg (col t x)
   have factor : K ψ = D * C * Dᵀ := by
     ext x t
-    simp only [Matrix.mul_apply, Matrix.transpose_apply, D, ite_mul, mul_ite, one_mul,
-      zero_mul, mul_one, mul_zero, Finset.sum_ite_eq, Finset.mem_univ,
-      if_true, C]
+    change K ψ x t = ∑ j : Rep, (∑ i : Rep, (if repr x = i then 1 else 0) *
+      K ψ i.val j.val) * (if repr t = j then 1 else 0)
+    simp only [ite_mul, mul_ite, one_mul, zero_mul, mul_one, mul_zero, sum_ite_eq, mem_univ, if_true]
     exact ((row x _).trans (col x t)).symm
   have skew : Cᵀ = -C := by
     ext x t
@@ -628,3 +632,159 @@ end QuquintBounds
 #print axioms QuquintBounds.common_phase_bound
 #print axioms QuquintBounds.phase_coherence_bound
 #print axioms QuquintBounds.all_states_iff_remaining
+namespace QuquintBounds
+open Finset
+open scoped BigOperators ComplexConjugate
+noncomputable section
+
+/-- This real polynomial uses ordinary complex arithmetic and no fifth roots of unity. -/
+def gramGap (ψ : State) : ℝ :=
+  625 * (∑ x, ∑ y, Complex.normSq (pairGram ψ x y)) -
+    49 * (∑ x, Complex.normSq (ψ x))^4
+
+private lemma scale_power (a : ℂ) (ψ : State) (u v : G) :
+    power (fun x => a*ψ x) u v = (Complex.normSq a)^2 * power ψ u v := by
+  have he : fourier (fun x => conj (a*ψ (x+u)) * (a*ψ x)) v =
+      (conj a*a) * fourier (fun x => conj (ψ (x+u)) * ψ x) v := by
+    simp only [fourier, mul_sum, map_mul]
+    apply sum_congr rfl; intro x _
+    ring
+  unfold power
+  rw [he]
+  simp only [map_mul, Complex.normSq_conj, sq]
+
+private lemma scale_purity (a : ℂ) (ψ : State) :
+    purity (fun x => a*ψ x) = (Complex.normSq a)^4 * purity ψ := by
+  simp only [purity, scale_power, mul_pow, ← mul_sum, ← pow_mul]
+  ring
+
+theorem all_states_iff_gramGap :
+    (∀ ψ : State, normalized ψ → 49/625 ≤ purity ψ) ↔
+      ∀ ψ : State, 0 ≤ gramGap ψ := by
+  constructor
+  · intro h ψ
+    let m := ∑ x, Complex.normSq (ψ x)
+    have hm : 0 ≤ m := sum_nonneg (fun _ _ => Complex.normSq_nonneg _)
+    rw [gramGap, ← purity_eq_pairGram]
+    change 0 ≤ 625 * purity ψ - 49*m^4
+    rcases hm.eq_or_lt with hz | hpos
+    · rw [← hz]
+      have hp : 0 ≤ purity ψ := by unfold purity; positivity
+      nlinarith
+    let a : ℂ := (Real.sqrt m : ℂ)⁻¹
+    have ha : Complex.normSq a = m⁻¹ := by
+      simp [a, Complex.normSq_ofReal, ← sq, Real.sq_sqrt hm]
+    have hn : normalized (fun x => a * ψ x) := by
+      simp only [normalized, map_mul, ← mul_sum, ha]
+      change m⁻¹ * m = 1
+      exact inv_mul_cancel₀ hpos.ne'
+    have hb := h _ hn
+    rw [scale_purity, ha, inv_pow] at hb
+    have k := mul_le_mul_of_nonneg_left hb (show 0 ≤ m^4 by positivity)
+    rw [← mul_assoc, mul_inv_cancel₀ (pow_ne_zero 4 hpos.ne'), one_mul] at k
+    linarith
+  · intro h ψ hn
+    have hh := h ψ
+    rw [gramGap, ← purity_eq_pairGram, show (∑ x, Complex.normSq (ψ x)) = 1 from hn] at hh
+    linarith
+
+private def rationalVector (z : G → ℚ × ℚ) : State := fun i => ⟨z i |>.1, z i |>.2⟩
+
+private lemma rational_dense : DenseRange rationalVector := by
+  let e := Complex.equivRealProdCLM.symm.toHomeomorph
+  have hr : DenseRange ((↑) : ℚ → ℝ) := Rat.denseRange_cast
+  exact DenseRange.piMap (fun (_ : G) => e.surjective.denseRange.comp (hr.prodMap hr) e.continuous)
+
+private lemma gramGap_continuous : Continuous gramGap := by
+  unfold gramGap pairGram pairMatrix
+  fun_prop
+
+private lemma scale_gap (a : ℂ) (ψ : State) :
+    gramGap (fun i => a*ψ i) = (Complex.normSq a)^4 * gramGap ψ := by
+  simp only [gramGap, ← purity_eq_pairGram, scale_purity, map_mul, ← mul_sum, mul_pow]
+  ring
+
+private lemma common_den (f : G → ℚ) :
+    ∃ d : ℕ, 0 < d ∧ ∃ n : G → ℤ, ∀ i, (d : ℝ) * (f i : ℝ) = (n i : ℝ) := by
+  refine ⟨∏ i, (f i).den, prod_pos (fun i _ => (f i).den_pos), ?_⟩
+  let b (i : G) := ∏ j ∈ univ.erase i, (f j).den
+  refine ⟨fun i => (b i : ℤ)*(f i).num, ?_⟩
+  intro i
+  have eq : b i * (f i).den = ∏ j, (f j).den := prod_erase_mul _ _ (mem_univ i)
+  rw [← eq, Nat.cast_mul, Int.cast_mul, Int.cast_natCast, Rat.cast_def (f i)]
+  have hd : ((f i).den : ℝ) ≠ 0 := by exact_mod_cast (f i).den_ne_zero
+  field_simp
+
+/-- Exact reduction to vectors with Gaussian-integer coordinates and no normalization. -/
+theorem all_states_iff_gaussian_integer_gap :
+    (∀ ψ : State, normalized ψ → 49/625 ≤ purity ψ) ↔
+    ∀ r s : G → ℤ, 0 ≤ gramGap (fun i => ⟨(r i : ℝ), (s i : ℝ)⟩) := by
+  rw [all_states_iff_gramGap]
+  constructor
+  · exact fun h r s => h _
+  intro h ψ
+  refine DenseRange.induction_on (p := fun v : State => 0 ≤ gramGap v) rational_dense ψ
+    (isClosed_le continuous_const gramGap_continuous) ?_
+  intro z
+  obtain ⟨d, hd, r, hr⟩ := common_den (fun i => (z i).1)
+  obtain ⟨b, hb, s, hs⟩ := common_den (fun i => (z i).2)
+  let a : ℂ := ((d*b : ℕ) : ℂ)
+  have he : (fun i => a*rationalVector z i) =
+      (fun i => (⟨((b : ℤ)*r i : ℤ), ((d : ℤ)*s i : ℤ)⟩ : ℂ)) := by
+    funext i
+    apply Complex.ext <;> simp [a, rationalVector, Complex.mul_re, Complex.mul_im]
+    · rw [mul_right_comm, hr i, mul_comm]
+    · rw [mul_assoc, hs i]
+  have hw := h (fun i => (b : ℤ)*r i) (fun i => (d : ℤ)*s i)
+  rw [← he, scale_gap] at hw
+  have ha : a ≠ 0 := by dsimp [a]; exact_mod_cast (Nat.mul_pos hd hb).ne'
+  exact nonneg_of_mul_nonneg_right hw (pow_pos (Complex.normSq_pos.mpr ha) 4)
+
+end
+end QuquintBounds
+#print axioms QuquintBounds.all_states_iff_gaussian_integer_gap
+
+namespace QuquintBounds
+open Finset
+open scoped BigOperators ComplexConjugate
+
+private def integerPair (z : G → GaussianInt) (x t : G) := z (x+t)*z (x-t)
+
+def integerGap (z : G → GaussianInt) : ℤ :=
+  625 * (∑ x : G, ∑ y : G, (∑ t : G, star (integerPair z y t) * integerPair z x t).norm) -
+  49 * (∑ x : G, (z x).norm)^4
+
+private lemma integerGap_cast (z : G → GaussianInt) :
+    (integerGap z : ℝ) = gramGap (fun i => (z i : ℂ)) := by
+  have pair (x t : G) : GaussianInt.toComplex (integerPair z x t) =
+      pairMatrix (fun i => (z i : ℂ)) x t := GaussianInt.toComplex.map_mul _ _
+  have gram (x y : G) :
+      GaussianInt.toComplex (∑ t, star (integerPair z y t) * integerPair z x t) =
+      pairGram (fun i => (z i : ℂ)) x y := by
+    simp only [map_sum, map_mul, pairGram]
+    apply sum_congr rfl; intro t _
+    rw [show GaussianInt.toComplex (star (integerPair z y t)) =
+      conj (GaussianInt.toComplex (integerPair z y t)) from GaussianInt.toComplex_star _, pair, pair]
+  unfold gramGap integerGap
+  push_cast
+  simp only [GaussianInt.intCast_real_norm]
+  simp only [← gram]
+
+/-- Nonnegativity of one explicit integer polynomial on all Gaussian-integer vectors
+is equivalent to the original lower bound on all normalized complex states. -/
+theorem all_states_iff_integerGap :
+    (∀ ψ : State, normalized ψ → 49/625 ≤ purity ψ) ↔
+    ∀ z : G → GaussianInt, 0 ≤ integerGap z := by
+  rw [all_states_iff_gaussian_integer_gap]
+  constructor
+  · intro h z
+    have hz := h (fun i => (z i).re) (fun i => (z i).im)
+    simp only [← GaussianInt.toComplex_def₂, ← integerGap_cast] at hz
+    exact_mod_cast hz
+  · intro h r s
+    let z : G → GaussianInt := fun i => ⟨r i,s i⟩
+    have hz : 0 ≤ (integerGap z : ℝ) := by exact_mod_cast h z
+    rw [integerGap_cast] at hz
+    simpa only [z, GaussianInt.toComplex_def₂] using hz
+end QuquintBounds
+#print axioms QuquintBounds.all_states_iff_integerGap
